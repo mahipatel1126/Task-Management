@@ -1,0 +1,241 @@
+{
+	"info": {
+		"_postman_id": "c71a3912-3f82-45e0-b6bc-6f34581297df",
+		"name": "Task Manager RESTful API (Practical 4)",
+		"description": "Complete Postman collection for testing Practical 4 CRUD operations, Content-Type validation, ID format validation, 404 handler, and global error middleware.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. GET All Tasks",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/tasks",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks"
+					]
+				},
+				"description": "Retrieves all tasks stored in the in-memory array."
+			},
+			"response": []
+		},
+		{
+			"name": "2. GET Task by ID (Valid ID)",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/tasks/1",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks",
+						"1"
+					]
+				},
+				"description": "Retrieves task with ID = 1."
+			},
+			"response": []
+		},
+		{
+			"name": "3. GET Task by ID (Invalid ID Format - Middleware Test)",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/tasks/abc",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks",
+						"abc"
+					]
+				},
+				"description": "Tests route-specific ID validation middleware (returns 400 Bad Request)."
+			},
+			"response": []
+		},
+		{
+			"name": "4. GET Task by ID (Non-existent ID)",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/tasks/999",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks",
+						"999"
+					]
+				},
+				"description": "Retrieves task with non-existent ID (returns 404 Not Found)."
+			},
+			"response": []
+		},
+		{
+			"name": "5. POST Create Task (Valid Request)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"title\": \"Submit Practical 4 Report\",\n    \"description\": \"Include screenshot of Postman endpoints and answers to viva questions\",\n    \"completed\": false\n}"
+				},
+				"url": {
+					"raw": "http://localhost:5000/tasks",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks"
+					]
+				},
+				"description": "Creates a new task (returns 201 Created)."
+			},
+			"response": []
+		},
+		{
+			"name": "6. POST Create Task (Missing Content-Type Header - Middleware Test)",
+			"request": {
+				"method": "POST",
+				"header": [],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"title\": \"Test Task\"\n}"
+				},
+				"url": {
+					"raw": "http://localhost:5000/tasks",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks"
+					]
+				},
+				"description": "Tests Content-Type validation middleware (returns 400 Bad Request)."
+			},
+			"response": []
+		},
+		{
+			"name": "7. PUT Update Task (Valid Request)",
+			"request": {
+				"method": "PUT",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"title\": \"Learn Express Middleware Pipeline (Completed)\",\n    \"completed\": true\n}"
+				},
+				"url": {
+					"raw": "http://localhost:5000/tasks/1",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks",
+						"1"
+					]
+				},
+				"description": "Updates existing task with ID = 1 (returns 200 OK)."
+			},
+			"response": []
+		},
+		{
+			"name": "8. DELETE Task by ID",
+			"request": {
+				"method": "DELETE",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/tasks/2",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks",
+						"2"
+					]
+				},
+				"description": "Deletes task with ID = 2 (returns 200 OK)."
+			},
+			"response": []
+		},
+		{
+			"name": "9. Test 404 Undefined Route Handler",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/api/unknown-endpoint",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"api",
+						"unknown-endpoint"
+					]
+				},
+				"description": "Tests custom 404 handler for undefined routes (returns 404 Not Found JSON)."
+			},
+			"response": []
+		},
+		{
+			"name": "10. Test Global Error Handling Middleware",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:5000/tasks/trigger-error",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"tasks",
+						"trigger-error"
+					]
+				},
+				"description": "Triggers deliberate error to verify 500 error handler response."
+			},
+			"response": []
+		}
+	]
+}
