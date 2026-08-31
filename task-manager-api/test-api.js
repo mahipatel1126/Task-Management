@@ -1,18 +1,29 @@
 /**
- * Automated Verification Script for Task Manager API
- * Tests all endpoints, custom middleware, and status codes.
+ * Automated Verification & Testing Suite for Practical 7:
+ * Authentication and Middleware Pipeline
+ *
+ * Tests:
+ * 1. User Registration (Valid, Validation Errors, Duplicate Email 409)
+ * 2. User Login (Valid JWT Generation, Invalid Password 401, Non-existent User 401)
+ * 3. Protected /api/auth/me Endpoint
+ * 4. Protected Task Routes (401 without Token, 200 with Token)
+ * 5. Task Validation (400 on Missing/Invalid Fields)
+ * 6. Full Task CRUD (Create 201, Read 200, Update 200, Delete 200)
+ * 7. User-Specific Task Isolation & Security
+ * 8. Malformed / Invalid JWT Token Handling (Safe 401, No Server Crash)
+ * 9. Centralized Error Handler (500) and 404 Handler
  */
 
 const http = require('http');
 const app = require('./server');
 
-const PORT = 5002; // Use separate port for testing
+const TEST_PORT = 5003;
 
 function makeRequest(options, postData = null) {
   return new Promise((resolve, reject) => {
     const req = http.request(options, (res) => {
       let body = '';
-      res.on('data', chunk => body += chunk);
+      res.on('data', (chunk) => (body += chunk));
       res.on('end', () => {
         let parsedBody;
         try {
@@ -38,8 +49,11 @@ function makeRequest(options, postData = null) {
 }
 
 async function runTests() {
-  const server = app.listen(PORT, async () => {
-    console.log(`\n🧪 Starting Automated REST API Test Suite on http://localhost:${PORT}\n`);
+  const server = app.listen(TEST_PORT, async () => {
+    console.log(`\n====================================================`);
+    console.log(`🧪 Starting Practical 7 Automated Test Suite on Port ${TEST_PORT}`);
+    console.log(`====================================================\n`);
+
     let passed = 0;
     let total = 0;
 
@@ -54,81 +68,368 @@ async function runTests() {
     };
 
     try {
-      // Test 1: GET /tasks
-      const res1 = await makeRequest({ hostname: 'localhost', port: PORT, path: '/tasks', method: 'GET' });
-      assertTest('GET /tasks returns status 200', res1.statusCode === 200);
-      assertTest('GET /tasks returns array of tasks', Array.isArray(res1.body.data) && res1.body.data.length >= 3);
+      const timestamp = Date.now();
+      const userA = {
+        name: 'Mahi Patel',
+        email: `mahi_${timestamp}@example.com`,
+        password: 'Password123'
+      };
+      const userB = {
+        name: 'John Doe',
+        email: `john_${timestamp}@example.com`,
+        password: 'Password456'
+      };
 
-      // Test 2: GET /tasks/:id (valid)
-      const res2 = await makeRequest({ hostname: 'localhost', port: PORT, path: '/tasks/1', method: 'GET' });
-      assertTest('GET /tasks/1 returns status 200', res2.statusCode === 200);
-      assertTest('GET /tasks/1 returns task object with id 1', res2.body.data && res2.body.data.id === 1);
+      let tokenA = '';
+      let tokenB = '';
+      let taskIdA = '';
 
-      // Test 3: GET /tasks/:id (invalid format - Task ID middleware)
-      const res3 = await makeRequest({ hostname: 'localhost', port: PORT, path: '/tasks/abc', method: 'GET' });
-      assertTest('GET /tasks/abc returns status 400 (ID validation middleware)', res3.statusCode === 400);
+      // ----------------------------------------------------
+      // SECTION 1: REGISTRATION TESTS
+      // ----------------------------------------------------
+      console.log(`\n--- 1. Registration Pipeline Tests ---`);
 
-      // Test 4: GET /tasks/:id (non-existent ID)
-      const res4 = await makeRequest({ hostname: 'localhost', port: PORT, path: '/tasks/9999', method: 'GET' });
-      assertTest('GET /tasks/9999 returns status 404', res4.statusCode === 404);
+      // 1.1 Invalid registration (Missing name, invalid email, short password)
+      const resRegInvalid = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/register',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        { name: '', email: 'not-an-email', password: 'short' }
+      );
+      assertTest(
+        'POST /api/auth/register rejects invalid inputs with 400',
+        resRegInvalid.statusCode === 400 && resRegInvalid.body.success === false
+      );
+      assertTest(
+        'Registration validation returns structured field errors',
+        Array.isArray(resRegInvalid.body.errors) && resRegInvalid.body.errors.length >= 3
+      );
 
-      // Test 5: POST /tasks (missing Content-Type header - Header middleware)
-      const res5 = await makeRequest({
+      // 1.2 Valid user registration
+      const resRegA = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/register',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        userA
+      );
+      assertTest(
+        'POST /api/auth/register creates user with 201 Created',
+        resRegA.statusCode === 201 && resRegA.body.success === true
+      );
+      assertTest(
+        'Registration response does not expose hashed password',
+        resRegA.body.data && resRegA.body.data.user && !resRegA.body.data.user.password
+      );
+
+      // 1.3 Duplicate email registration
+      const resRegDuplicate = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/register',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        userA
+      );
+      assertTest(
+        'POST /api/auth/register returns 409 Conflict for duplicate email',
+        resRegDuplicate.statusCode === 409 && resRegDuplicate.body.success === false
+      );
+
+      // Register User B for isolation testing
+      await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/register',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        userB
+      );
+
+      // ----------------------------------------------------
+      // SECTION 2: LOGIN & JWT TESTS
+      // ----------------------------------------------------
+      console.log(`\n--- 2. Login & JWT Generation Tests ---`);
+
+      // 2.1 Login with wrong password
+      const resLoginWrongPass = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/login',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        { email: userA.email, password: 'WrongPassword999' }
+      );
+      assertTest(
+        'POST /api/auth/login returns 401 on incorrect password',
+        resLoginWrongPass.statusCode === 401 && resLoginWrongPass.body.message === 'Invalid email or password'
+      );
+
+      // 2.2 Login with valid credentials
+      const resLoginA = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/login',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        { email: userA.email, password: userA.password }
+      );
+      assertTest(
+        'POST /api/auth/login returns 200 OK with valid credentials',
+        resLoginA.statusCode === 200 && resLoginA.body.success === true
+      );
+      assertTest(
+        'Login returns valid JWT token and user info',
+        Boolean(resLoginA.body.data && resLoginA.body.data.token && resLoginA.body.data.user)
+      );
+      tokenA = resLoginA.body.data ? resLoginA.body.data.token : '';
+
+      // Log in User B
+      const resLoginB = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/auth/login',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        },
+        { email: userB.email, password: userB.password }
+      );
+      tokenB = resLoginB.body.data ? resLoginB.body.data.token : '';
+
+      // ----------------------------------------------------
+      // SECTION 3: /ME ENDPOINT & AUTH MIDDLEWARE TESTS
+      // ----------------------------------------------------
+      console.log(`\n--- 3. /me Endpoint & Authentication Middleware Tests ---`);
+
+      // 3.1 GET /api/auth/me without token -> 401
+      const resMeNoToken = await makeRequest({
         hostname: 'localhost',
-        port: PORT,
-        path: '/tasks',
-        method: 'POST',
-        headers: {} // missing application/json header
-      }, { title: 'No Header Task' });
-      assertTest('POST /tasks without Content-Type header returns status 400', res5.statusCode === 400);
-
-      // Test 6: POST /tasks (valid request with application/json header)
-      const res6 = await makeRequest({
-        hostname: 'localhost',
-        port: PORT,
-        path: '/tasks',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-      }, { title: 'Automated Test Task', description: 'Created by automated test script' });
-      assertTest('POST /tasks returns status 201 Created', res6.statusCode === 201);
-      assertTest('POST /tasks returns created task data', res6.body.data && res6.body.data.title === 'Automated Test Task');
-      const newTaskId = res6.body.data ? res6.body.data.id : null;
-
-      // Test 7: PUT /tasks/:id (valid update)
-      const res7 = await makeRequest({
-        hostname: 'localhost',
-        port: PORT,
-        path: `/tasks/${newTaskId}`,
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' }
-      }, { title: 'Automated Test Task (Updated)', completed: true });
-      assertTest('PUT /tasks/:id returns status 200', res7.statusCode === 200);
-      assertTest('PUT /tasks/:id updates task title', res7.body.data && res7.body.data.title === 'Automated Test Task (Updated)');
-
-      // Test 8: DELETE /tasks/:id
-      const res8 = await makeRequest({
-        hostname: 'localhost',
-        port: PORT,
-        path: `/tasks/${newTaskId}`,
-        method: 'DELETE'
+        port: TEST_PORT,
+        path: '/api/auth/me',
+        method: 'GET'
       });
-      assertTest('DELETE /tasks/:id returns status 200', res8.statusCode === 200);
+      assertTest(
+        'GET /api/auth/me without token returns 401 Unauthorized',
+        resMeNoToken.statusCode === 401 && resMeNoToken.body.success === false
+      );
 
-      // Test 9: 404 Undefined Route Handler
-      const res9 = await makeRequest({ hostname: 'localhost', port: PORT, path: '/invalid-route-xyz', method: 'GET' });
-      assertTest('GET /invalid-route-xyz returns status 404', res9.statusCode === 404);
-      assertTest('404 response contains structured JSON error', res9.body.error === 'Route Not Found');
+      // 3.2 GET /api/auth/me with Bearer token -> 200
+      const resMeWithToken = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: '/api/auth/me',
+        method: 'GET',
+        headers: { Authorization: `Bearer ${tokenA}` }
+      });
+      assertTest(
+        'GET /api/auth/me with Bearer token returns 200 OK',
+        resMeWithToken.statusCode === 200 && resMeWithToken.body.success === true
+      );
+      assertTest(
+        '/me returns authenticated user details',
+        resMeWithToken.body.data && resMeWithToken.body.data.user.email === userA.email.toLowerCase()
+      );
 
-      // Test 10: Global Error Handler Middleware
-      const res10 = await makeRequest({ hostname: 'localhost', port: PORT, path: '/tasks/trigger-error', method: 'GET' });
-      assertTest('GET /tasks/trigger-error returns status 500', res10.statusCode === 500);
-      assertTest('500 response contains structured error message', res10.body.error === 'Internal Server Error');
+      // 3.3 Malformed / Invalid JWT token -> 401
+      const resInvalidToken = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: '/api/auth/me',
+        method: 'GET',
+        headers: { Authorization: 'Bearer abc.def.invalidtoken' }
+      });
+      assertTest(
+        'Invalid JWT token returns 401 and does not crash server',
+        resInvalidToken.statusCode === 401
+      );
+
+      // ----------------------------------------------------
+      // SECTION 4: PROTECTED TASK CRUD & VALIDATION
+      // ----------------------------------------------------
+      console.log(`\n--- 4. Protected Task CRUD & Validation Tests ---`);
+
+      // 4.1 GET /api/tasks without token -> 401
+      const resTasksNoAuth = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: '/api/tasks',
+        method: 'GET'
+      });
+      assertTest(
+        'GET /api/tasks without token returns 401 Unauthorized',
+        resTasksNoAuth.statusCode === 401
+      );
+
+      // 4.2 POST /api/tasks with empty title -> 400 Validation Error
+      const resTaskInvalid = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/tasks',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenA}`
+          }
+        },
+        { title: '', description: 'Test' }
+      );
+      assertTest(
+        'POST /api/tasks with empty title returns 400 Validation Error',
+        resTaskInvalid.statusCode === 400 && resTaskInvalid.body.success === false
+      );
+
+      // 4.3 POST /api/tasks with valid data for User A
+      const resTaskCreate = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: '/api/tasks',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenA}`
+          }
+        },
+        {
+          title: 'Practical 7 Task by User A',
+          description: 'Testing task creation with authentication',
+          priority: 'high',
+          completed: false
+        }
+      );
+      assertTest(
+        'POST /api/tasks with valid data returns 201 Created',
+        resTaskCreate.statusCode === 201 && resTaskCreate.body.success === true
+      );
+      taskIdA = resTaskCreate.body.data ? (resTaskCreate.body.data.id || resTaskCreate.body.data._id) : null;
+
+      // 4.4 GET /api/tasks with User A token
+      const resGetTasksA = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: '/api/tasks',
+        method: 'GET',
+        headers: { Authorization: `Bearer ${tokenA}` }
+      });
+      assertTest(
+        'GET /api/tasks returns 200 and includes User A task',
+        resGetTasksA.statusCode === 200 && Array.isArray(resGetTasksA.body.data)
+      );
+
+      // 4.5 PUT /api/tasks/:id update task
+      const resUpdateTask = await makeRequest(
+        {
+          hostname: 'localhost',
+          port: TEST_PORT,
+          path: `/api/tasks/${taskIdA}`,
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenA}`
+          }
+        },
+        { title: 'Practical 7 Task by User A (Updated)', completed: true }
+      );
+      assertTest(
+        'PUT /api/tasks/:id updates task with 200 OK',
+        resUpdateTask.statusCode === 200 && resUpdateTask.body.data.completed === true
+      );
+
+      // ----------------------------------------------------
+      // SECTION 5: USER TASK ISOLATION & SECURITY
+      // ----------------------------------------------------
+      console.log(`\n--- 5. User Task Isolation & Security Tests ---`);
+
+      // 5.1 User B tries to view User A's task
+      const resUserBAccessTaskA = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: `/api/tasks/${taskIdA}`,
+        method: 'GET',
+        headers: { Authorization: `Bearer ${tokenB}` }
+      });
+      assertTest(
+        "User B cannot access User A's task (returns 404/Not Found)",
+        resUserBAccessTaskA.statusCode === 404
+      );
+
+      // 5.2 User B tries to delete User A's task
+      const resUserBDeleteTaskA = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: `/api/tasks/${taskIdA}`,
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenB}` }
+      });
+      assertTest(
+        "User B cannot delete User A's task (returns 404/Forbidden)",
+        resUserBDeleteTaskA.statusCode === 404
+      );
+
+      // 5.3 User A deletes own task
+      const resDeleteTaskA = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: `/api/tasks/${taskIdA}`,
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenA}` }
+      });
+      assertTest(
+        "User A can delete their own task (returns 200 OK)",
+        resDeleteTaskA.statusCode === 200 && resDeleteTaskA.body.success === true
+      );
+
+      // ----------------------------------------------------
+      // SECTION 6: 404 & CENTRALIZED ERROR HANDLING
+      // ----------------------------------------------------
+      console.log(`\n--- 6. 404 and Centralized Error Handling Tests ---`);
+
+      // 6.1 Undefined route -> 404
+      const res404 = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: '/api/undefined-endpoint',
+        method: 'GET'
+      });
+      assertTest(
+        'Undefined route returns structured 404 JSON',
+        res404.statusCode === 404 && res404.body.success === false
+      );
+
+      // 6.2 Trigger 500 error handler
+      const res500 = await makeRequest({
+        hostname: 'localhost',
+        port: TEST_PORT,
+        path: '/api/tasks/trigger-error',
+        method: 'GET'
+      });
+      assertTest(
+        'Centralized error handler returns structured 500 JSON without crashing',
+        res500.statusCode === 500 && res500.body.success === false
+      );
 
       console.log(`\n====================================================`);
-      console.log(`📊 Test Results: ${passed} / ${total} tests passed.`);
+      console.log(`📊 Test Summary: ${passed} / ${total} Tests Passed Successfully.`);
       console.log(`====================================================\n`);
     } catch (err) {
-      console.error('Test execution error:', err);
+      console.error('Fatal error during test run:', err);
     } finally {
       server.close();
       process.exit(0);

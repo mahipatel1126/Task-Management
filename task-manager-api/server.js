@@ -1,25 +1,49 @@
 /**
- * Practical 4: Task Manager RESTful API with Express Middleware Pipeline
+ * Practical 7: Authentication and Middleware Pipeline
+ * Full-Stack Task Management API
  * 
- * Objectives & Features:
- * 1. Express server initialization & global express.json() parsing.
+ * Features:
+ * 1. Express server initialization, dotenv environment configuration, and MongoDB/Mongoose connection.
  * 2. Request Logging Middleware (Method, URL, Timestamp).
- * 3. Content-Type Validation Middleware (POST/PUT header check).
- * 4. Route-Specific Task ID Validation Middleware.
- * 5. Complete CRUD endpoints (GET /tasks, GET /tasks/:id, POST /tasks, PUT /tasks/:id, DELETE /tasks/:id).
- * 6. Custom 404 Handler for undefined routes.
- * 7. Centralized Global Error Handler Middleware (placed last).
- * 8. GET / Landing page with Interactive Browser API Tester UI & API Documentation.
+ * 3. User Authentication Pipeline:
+ *    - Password hashing using bcryptjs
+ *    - JWT-based authentication & token generation
+ *    - Reusable authMiddleware reading Authorization: Bearer <token>
+ *    - Protected /api/auth/me endpoint
+ * 4. Server-Side Input Validation Middleware for Auth & Task routes.
+ * 5. User-Specific Task Security (Users can only access/modify their own tasks).
+ * 6. Centralized Global Error Handler Middleware & Structured 404 Handler.
+ * 7. Interactive API Tester Dashboard with Auth & Task Testing UI on GET /.
  */
 
+const path = require('path');
+const dotenv = require('dotenv');
+
+// Load environment variables from local .env and root .env fallback
+dotenv.config({ path: path.join(__dirname, '.env') });
+dotenv.config({ path: path.join(__dirname, '..', '.env') });
+
 const express = require('express');
+const cors = require('cors');
+const connectDB = require('./config/db');
+const authRoutes = require('./routes/authRoutes');
+const taskRoutes = require('./routes/taskRoutes');
+const { notFoundHandler, errorHandler } = require('./middleware/errorMiddleware');
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Enable CORS for student portfolio frontend requests
+// Connect to MongoDB
+connectDB();
+
+// ==========================================
+// 1. Global Middleware Pipeline
+// ==========================================
+
+// Enable CORS with Authorization header support
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
@@ -27,15 +51,10 @@ app.use((req, res, next) => {
   next();
 });
 
-// ==========================================
-// 1. Built-in Body Parsing Middleware
-// ==========================================
+// Parse incoming JSON requests
 app.use(express.json());
 
-// ==========================================
-// 2. Request Logging Middleware (Global)
-// ==========================================
-// Logs HTTP method, requested URL, and ISO timestamp for every incoming request
+// Request Logging Middleware (Global)
 app.use((req, res, next) => {
   const timestamp = new Date().toISOString();
   console.log(`[LOG] ${req.method} ${req.url} - ${timestamp}`);
@@ -43,74 +62,8 @@ app.use((req, res, next) => {
 });
 
 // ==========================================
-// 3. Content-Type Validation Middleware (Supplementary Task 1)
+// 2. Interactive Browser API Tester UI
 // ==========================================
-// Rejects POST/PUT requests missing a 'Content-Type: application/json' header
-app.use((req, res, next) => {
-  if (req.method === 'POST' || req.method === 'PUT') {
-    const contentType = req.headers['content-type'];
-    if (!contentType || !contentType.includes('application/json')) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'POST and PUT requests must include "Content-Type: application/json" header'
-      });
-    }
-  }
-  next();
-});
-
-// ==========================================
-// In-Memory Data Store (Temporary Storage)
-// ==========================================
-let tasks = [
-  {
-    id: 1,
-    title: 'Learn Express Middleware Pipeline',
-    description: 'Understand request lifecycle, req, res, and calling next()',
-    completed: true,
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 2,
-    title: 'Build RESTful API Endpoints',
-    description: 'Implement GET, POST, PUT, DELETE with appropriate status codes',
-    completed: false,
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 3,
-    title: 'Implement Centralized Error Handler',
-    description: 'Catch unhandled exceptions cleanly as the final middleware',
-    completed: false,
-    createdAt: new Date().toISOString()
-  }
-];
-let nextTaskId = 4;
-
-// ==========================================
-// 4. Route-Specific Middleware (Supplementary Task 2)
-// ==========================================
-// Validates that :id parameter is a positive integer before reaching route handlers
-const validateTaskId = (req, res, next) => {
-  const idParam = req.params.id;
-  const taskId = Number(idParam);
-
-  if (!Number.isInteger(taskId) || taskId <= 0) {
-    return res.status(400).json({
-      error: 'Invalid Task ID format',
-      message: `Task ID '${idParam}' is invalid. ID must be a positive integer.`
-    });
-  }
-
-  req.taskId = taskId; // Attach sanitized integer ID to request object
-  next();
-};
-
-// ==========================================
-// 5. RESTful API Routes (CRUD Endpoints)
-// ==========================================
-
-// GET / - Root API Landing Page & Interactive Dashboard for Browser
 app.get('/', (req, res) => {
   if (req.headers.accept && req.headers.accept.includes('text/html')) {
     return res.send(`
@@ -119,7 +72,7 @@ app.get('/', (req, res) => {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Practical 4 - Task Manager REST API Dashboard</title>
+  <title>Practical 7 - Task Manager API with JWT Authentication</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
@@ -145,14 +98,14 @@ app.get('/', (req, res) => {
       padding: 30px 20px;
       line-height: 1.6;
     }
-    .container { max-width: 1100px; margin: 0 auto; }
+    .container { max-width: 1200px; margin: 0 auto; }
     header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       padding-bottom: 20px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 30px;
+      margin-bottom: 24px;
     }
     .badge {
       background: rgba(16, 185, 129, 0.15);
@@ -170,34 +123,34 @@ app.get('/', (req, res) => {
     h1 { font-size: 1.8rem; font-weight: 700; color: #fff; }
     .subtitle { color: var(--text-muted); font-size: 0.95rem; margin-top: 4px; }
     
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-    @media (max-width: 868px) { .grid { grid-template-columns: 1fr; } }
+    .grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 24px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
     
     .card {
       background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 24px;
-      margin-bottom: 24px;
+      padding: 20px;
+      margin-bottom: 20px;
     }
     .card-title {
-      font-size: 1.1rem;
+      font-size: 1.05rem;
       font-weight: 600;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       display: flex;
       align-items: center;
       gap: 8px;
     }
-    .btn-group { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
     button, .btn {
       background: #334155;
       color: #fff;
       border: 1px solid #475569;
-      padding: 10px 16px;
+      padding: 8px 14px;
       border-radius: 8px;
       font-weight: 500;
       cursor: pointer;
-      font-size: 0.875rem;
+      font-size: 0.85rem;
       transition: all 0.2s ease;
       display: inline-flex;
       align-items: center;
@@ -206,6 +159,7 @@ app.get('/', (req, res) => {
     }
     button:hover, .btn:hover { background: var(--primary); border-color: var(--primary); }
     
+    .btn-auth { border-color: #8b5cf6; color: #c4b5fd; }
     .btn-get { border-color: #3b82f6; color: #60a5fa; }
     .btn-post { border-color: #10b981; color: #34d399; }
     .btn-put { border-color: #f59e0b; color: #fbbf24; }
@@ -216,23 +170,24 @@ app.get('/', (req, res) => {
       background: #0f172a;
       border: 1px solid var(--border);
       color: #fff;
-      padding: 10px 14px;
-      border-radius: 8px;
-      margin-bottom: 12px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      margin-bottom: 8px;
       font-family: inherit;
+      font-size: 0.85rem;
     }
     .input-field:focus { outline: none; border-color: var(--primary); }
     
     pre {
       background: #090d16;
       border: 1px solid var(--border);
-      padding: 16px;
+      padding: 14px;
       border-radius: 8px;
       font-family: var(--font-code);
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       color: #e2e8f0;
       overflow-x: auto;
-      max-height: 400px;
+      max-height: 460px;
     }
     .status-badge {
       display: inline-block;
@@ -243,37 +198,26 @@ app.get('/', (req, res) => {
       margin-bottom: 10px;
     }
     .status-200, .status-201 { background: rgba(16,185,129,0.2); color: #34d399; }
-    .status-400, .status-404 { background: rgba(245,158,11,0.2); color: #fbbf24; }
+    .status-400, .status-401, .status-404, .status-409 { background: rgba(245,158,11,0.2); color: #fbbf24; }
     .status-500 { background: rgba(239,68,68,0.2); color: #f87171; }
     
-    .endpoints-list { list-style: none; }
-    .endpoints-list li {
-      padding: 12px 0;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
+    .token-box {
+      background: rgba(139, 92, 246, 0.1);
+      border: 1px solid rgba(139, 92, 246, 0.3);
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      margin-bottom: 12px;
+      word-break: break-all;
     }
-    .endpoints-list li:last-child { border-bottom: none; }
-    .method-tag {
-      font-size: 0.75rem;
-      font-weight: 700;
-      padding: 4px 8px;
-      border-radius: 4px;
-      font-family: var(--font-code);
-    }
-    .tag-get { background: rgba(59,130,246,0.2); color: #60a5fa; }
-    .tag-post { background: rgba(16,185,129,0.2); color: #34d399; }
-    .tag-put { background: rgba(245,158,11,0.2); color: #fbbf24; }
-    .tag-delete { background: rgba(239,68,68,0.2); color: #f87171; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
       <div>
-        <h1>⚡ Practical 4: Task Manager REST API</h1>
-        <div class="subtitle">Student Portfolio - Express Middleware Pipeline & Centralized Error Handling</div>
+        <h1>🔒 Practical 7: Task Manager API</h1>
+        <div class="subtitle">Authentication & Middleware Pipeline with JWT, bcryptjs & Protected Task CRUD</div>
       </div>
       <div class="badge">
         <span class="badge-dot"></span> Server Active (Port ${PORT})
@@ -283,54 +227,52 @@ app.get('/', (req, res) => {
     <div class="grid">
       <!-- Left Column: Interactive Endpoint Tester -->
       <div>
+        <!-- Authentication Section -->
         <div class="card">
-          <div class="card-title">🧪 Interactive Endpoint Tester</div>
+          <div class="card-title">🔑 1. Authentication Pipeline</div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <input type="text" id="authName" class="input-field" placeholder="Full Name" value="Mahi Patel" />
+            <input type="email" id="authEmail" class="input-field" placeholder="Email" value="mahi@example.com" />
+          </div>
+          <input type="password" id="authPass" class="input-field" placeholder="Password (min 8 chars)" value="Password123" />
           
-          <div class="btn-group">
-            <button class="btn-get" onclick="sendReq('GET', '/tasks')">GET /tasks</button>
-            <button class="btn-get" onclick="sendReq('GET', '/tasks/1')">GET /tasks/1</button>
-            <button class="btn-get" onclick="sendReq('GET', '/tasks/abc')">GET /tasks/abc (ID Check)</button>
+          <div class="btn-group" style="margin-top: 6px;">
+            <button class="btn-auth" onclick="handleRegister()">POST /api/auth/register</button>
+            <button class="btn-auth" onclick="handleLogin()">POST /api/auth/login</button>
+            <button class="btn-get" onclick="sendAuthReq('GET', '/api/auth/me')">GET /api/auth/me</button>
+            <button onclick="clearToken()">Clear Token</button>
           </div>
 
-          <div style="margin-top: 15px; margin-bottom: 15px; border-top: 1px solid var(--border); padding-top: 15px;">
-            <div style="font-size: 0.9rem; font-weight: 600; margin-bottom: 8px;">Create New Task (POST /tasks):</div>
-            <input type="text" id="postTitle" class="input-field" placeholder="Task Title..." value="Portfolio Task Entry" />
-            <input type="text" id="postDesc" class="input-field" placeholder="Task Description..." value="Testing from student portfolio server" />
-            <button class="btn-post" onclick="createTask()">POST /tasks</button>
-          </div>
-
-          <div style="margin-top: 15px; border-top: 1px solid var(--border); padding-top: 15px;" class="btn-group">
-            <button class="btn-put" onclick="sendReq('PUT', '/tasks/1', { title: 'Updated Task Title', completed: true })">PUT /tasks/1</button>
-            <button class="btn-delete" onclick="sendReq('DELETE', '/tasks/1')">DELETE /tasks/1</button>
-            <button onclick="sendReq('GET', '/tasks/trigger-error')">💥 Test 500 Error</button>
-            <button onclick="sendReq('GET', '/undefined-route')">🚫 Test 404 Handler</button>
+          <div id="tokenDisplay" class="token-box">
+            <strong>Active JWT:</strong> <span id="tokenText" style="color:var(--text-muted)">No token stored. Please log in or register.</span>
           </div>
         </div>
 
+        <!-- Protected Tasks Section -->
         <div class="card">
-          <div class="card-title">📚 API Route Specification</div>
-          <ul class="endpoints-list">
-            <li>
-              <div><span class="method-tag tag-get">GET</span> <code style="font-family:var(--font-code)">/tasks</code></div>
-              <div style="color:var(--text-muted); font-size:0.85rem;">Fetch all tasks (Status: 200)</div>
-            </li>
-            <li>
-              <div><span class="method-tag tag-get">GET</span> <code style="font-family:var(--font-code)">/tasks/:id</code></div>
-              <div style="color:var(--text-muted); font-size:0.85rem;">Fetch single task by ID (Status: 200 / 404)</div>
-            </li>
-            <li>
-              <div><span class="method-tag tag-post">POST</span> <code style="font-family:var(--font-code)">/tasks</code></div>
-              <div style="color:var(--text-muted); font-size:0.85rem;">Create new task (Status: 201)</div>
-            </li>
-            <li>
-              <div><span class="method-tag tag-put">PUT</span> <code style="font-family:var(--font-code)">/tasks/:id</code></div>
-              <div style="color:var(--text-muted); font-size:0.85rem;">Update task by ID (Status: 200 / 404)</div>
-            </li>
-            <li>
-              <div><span class="method-tag tag-delete">DELETE</span> <code style="font-family:var(--font-code)">/tasks/:id</code></div>
-              <div style="color:var(--text-muted); font-size:0.85rem;">Delete task by ID (Status: 200 / 404)</div>
-            </li>
-          </ul>
+          <div class="card-title">📋 2. Protected Task CRUD (Requires JWT)</div>
+          
+          <div class="btn-group">
+            <button class="btn-get" onclick="sendAuthReq('GET', '/api/tasks')">GET /api/tasks (With Token)</button>
+            <button class="btn-get" onclick="sendReq('GET', '/api/tasks')">GET /api/tasks (No Token - 401 Test)</button>
+          </div>
+
+          <div style="margin-top: 12px; margin-bottom: 12px; border-top: 1px solid var(--border); padding-top: 12px;">
+            <div style="font-size: 0.85rem; font-weight: 600; margin-bottom: 8px;">Create User Task:</div>
+            <input type="text" id="taskTitle" class="input-field" placeholder="Task Title..." value="Complete Practical 7" />
+            <input type="text" id="taskDesc" class="input-field" placeholder="Task Description..." value="Implement JWT auth and middleware pipeline" />
+            <select id="taskPriority" class="input-field" style="margin-bottom: 8px;">
+              <option value="high">Priority: High</option>
+              <option value="medium" selected>Priority: Medium</option>
+              <option value="low">Priority: Low</option>
+            </select>
+            <button class="btn-post" onclick="handleCreateTask()">POST /api/tasks</button>
+          </div>
+
+          <div style="border-top: 1px solid var(--border); padding-top: 12px;" class="btn-group">
+            <button onclick="sendReq('GET', '/api/tasks/trigger-error')">💥 Test 500 Error</button>
+            <button onclick="sendReq('GET', '/undefined-route')">🚫 Test 404 Handler</button>
+          </div>
         </div>
       </div>
 
@@ -338,42 +280,60 @@ app.get('/', (req, res) => {
       <div>
         <div class="card">
           <div class="card-title">📡 Live Response Viewer</div>
-          <div id="responseStatus" class="status-badge status-200">Select an endpoint above</div>
-          <pre id="responseCode">// Click any endpoint button on the left to see live JSON response...</pre>
-        </div>
-
-        <div class="card">
-          <div class="card-title">📖 Quick Direct Endpoints</div>
-          <div style="display: flex; flex-direction: column; gap: 10px;">
-            <a href="/tasks" target="_blank" class="btn btn-get">🌐 Open Direct Endpoint: GET /tasks</a>
-            <a href="/tasks/1" target="_blank" class="btn btn-get">🌐 Open Direct Endpoint: GET /tasks/1</a>
-          </div>
+          <div id="responseStatus" class="status-badge status-200">Select an action on the left</div>
+          <pre id="responseCode">// Output responses will be rendered here in real-time...</pre>
         </div>
       </div>
     </div>
   </div>
 
   <script>
-    async function sendReq(method, path, body = null) {
+    let activeToken = localStorage.getItem('token') || '';
+
+    function updateTokenUI() {
+      const textEl = document.getElementById('tokenText');
+      if (activeToken) {
+        textEl.textContent = activeToken.substring(0, 35) + '... (Token Active)';
+        textEl.style.color = '#34d399';
+      } else {
+        textEl.textContent = 'No token stored. Please log in or register.';
+        textEl.style.color = 'var(--text-muted)';
+      }
+    }
+    updateTokenUI();
+
+    function clearToken() {
+      activeToken = '';
+      localStorage.removeItem('token');
+      updateTokenUI();
+      renderResponse(200, { message: 'Token cleared from browser storage' });
+    }
+
+    function renderResponse(status, data) {
       const statusEl = document.getElementById('responseStatus');
       const codeEl = document.getElementById('responseCode');
-      
+      statusEl.textContent = 'HTTP ' + status;
+      statusEl.className = 'status-badge status-' + status;
+      codeEl.textContent = JSON.stringify(data, null, 2);
+    }
+
+    async function sendReq(method, path, body = null, headers = {}) {
+      const statusEl = document.getElementById('responseStatus');
+      const codeEl = document.getElementById('responseCode');
       statusEl.textContent = 'Sending Request...';
       statusEl.className = 'status-badge';
-      
+
       try {
         const opts = {
           method: method,
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', ...headers }
         };
         if (body) opts.body = JSON.stringify(body);
 
         const res = await fetch(path, opts);
-        const data = await res.json();
-        
-        statusEl.textContent = 'HTTP ' + res.status + ' (' + res.statusText + ')';
-        statusEl.className = 'status-badge status-' + res.status;
-        codeEl.textContent = JSON.stringify(data, null, 2);
+        const data = await res.json().catch(() => ({}));
+        renderResponse(res.status, data);
+        return { status: res.status, data };
       } catch (err) {
         statusEl.textContent = 'Network Error';
         statusEl.className = 'status-badge status-500';
@@ -381,10 +341,37 @@ app.get('/', (req, res) => {
       }
     }
 
-    function createTask() {
-      const title = document.getElementById('postTitle').value;
-      const description = document.getElementById('postDesc').value;
-      sendReq('POST', '/tasks', { title, description });
+    async function sendAuthReq(method, path, body = null) {
+      const headers = {};
+      if (activeToken) {
+        headers['Authorization'] = 'Bearer ' + activeToken;
+      }
+      return sendReq(method, path, body, headers);
+    }
+
+    async function handleRegister() {
+      const name = document.getElementById('authName').value;
+      const email = document.getElementById('authEmail').value;
+      const password = document.getElementById('authPass').value;
+      await sendReq('POST', '/api/auth/register', { name, email, password });
+    }
+
+    async function handleLogin() {
+      const email = document.getElementById('authEmail').value;
+      const password = document.getElementById('authPass').value;
+      const res = await sendReq('POST', '/api/auth/login', { email, password });
+      if (res && res.data && res.data.data && res.data.data.token) {
+        activeToken = res.data.data.token;
+        localStorage.setItem('token', activeToken);
+        updateTokenUI();
+      }
+    }
+
+    async function handleCreateTask() {
+      const title = document.getElementById('taskTitle').value;
+      const description = document.getElementById('taskDesc').value;
+      const priority = document.getElementById('taskPriority').value;
+      await sendAuthReq('POST', '/api/tasks', { title, description, priority });
     }
   </script>
 </body>
@@ -394,190 +381,69 @@ app.get('/', (req, res) => {
 
   res.status(200).json({
     name: 'Student Portfolio - Task Manager RESTful API',
-    version: '1.0.0',
-    practical: 'Practical 4: Building a RESTful API with Node.js and Express',
+    version: '2.0.0',
+    practical: 'Practical 7: Authentication and Middleware Pipeline',
     status: 'online',
     endpoints: {
-      getAllTasks: 'GET /tasks',
-      getTaskById: 'GET /tasks/:id',
-      createTask: 'POST /tasks',
-      updateTask: 'PUT /tasks/:id',
-      deleteTask: 'DELETE /tasks/:id',
-      triggerErrorTest: 'GET /tasks/trigger-error'
+      register: 'POST /api/auth/register',
+      login: 'POST /api/auth/login',
+      getMe: 'GET /api/auth/me (Protected)',
+      getAllTasks: 'GET /api/tasks (Protected)',
+      getTaskById: 'GET /api/tasks/:id (Protected)',
+      createTask: 'POST /api/tasks (Protected)',
+      updateTask: 'PUT /api/tasks/:id (Protected)',
+      deleteTask: 'DELETE /api/tasks/:id (Protected)',
+      triggerErrorTest: 'GET /api/tasks/trigger-error'
     }
   });
 });
 
-// Endpoint to trigger a deliberate error (for live error handler testing)
+// Endpoint to trigger a deliberate error (for centralized error handler testing)
+app.get('/api/tasks/trigger-error', (req, res, next) => {
+  const testError = new Error('Deliberate internal server error to demonstrate global error handling middleware');
+  testError.status = 500;
+  next(testError);
+});
+
+// Support backward compatible route for error trigger
 app.get('/tasks/trigger-error', (req, res, next) => {
   const testError = new Error('Deliberate internal server error to demonstrate global error handling middleware');
   testError.status = 500;
   next(testError);
 });
 
-// GET /tasks - Retrieve all tasks (with optional filter)
-app.get('/tasks', (req, res) => {
-  let result = [...tasks];
+// ==========================================
+// 3. API Routes Mounting
+// ==========================================
+// Auth endpoints: /api/auth and /auth
+app.use('/api/auth', authRoutes);
+app.use('/auth', authRoutes);
 
-  if (req.query.search) {
-    const q = req.query.search.toLowerCase();
-    result = result.filter(t => t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q));
-  }
-
-  if (req.query.completed !== undefined) {
-    const isCompleted = req.query.completed === 'true';
-    result = result.filter(t => t.completed === isCompleted);
-  }
-
-  res.status(200).json({
-    status: 'success',
-    count: result.length,
-    data: result
-  });
-});
-
-// GET /tasks/:id - Retrieve a single task by ID (uses validateTaskId middleware)
-app.get('/tasks/:id', validateTaskId, (req, res) => {
-  const task = tasks.find(t => t.id === req.taskId);
-  
-  if (!task) {
-    return res.status(404).json({
-      error: 'Task Not Found',
-      message: `Task with ID ${req.taskId} does not exist.`
-    });
-  }
-
-  res.status(200).json({
-    status: 'success',
-    data: task
-  });
-});
-
-// POST /tasks - Create a new task (Status: 201 Created)
-app.post('/tasks', (req, res) => {
-  const { title, description, completed } = req.body;
-
-  if (!title || typeof title !== 'string' || title.trim() === '') {
-    return res.status(400).json({
-      error: 'Validation Error',
-      message: 'Task "title" is required and must be a non-empty string.'
-    });
-  }
-
-  const newTask = {
-    id: nextTaskId++,
-    title: title.trim(),
-    description: description ? description.trim() : '',
-    completed: Boolean(completed),
-    createdAt: new Date().toISOString()
-  };
-
-  tasks.push(newTask);
-
-  res.status(201).json({
-    status: 'success',
-    message: 'Task created successfully',
-    data: newTask
-  });
-});
-
-// PUT /tasks/:id - Update an existing task (uses validateTaskId middleware)
-app.put('/tasks/:id', validateTaskId, (req, res) => {
-  const taskIndex = tasks.findIndex(t => t.id === req.taskId);
-
-  if (taskIndex === -1) {
-    return res.status(404).json({
-      error: 'Task Not Found',
-      message: `Task with ID ${req.taskId} does not exist.`
-    });
-  }
-
-  const { title, description, completed } = req.body;
-
-  if (title !== undefined && (typeof title !== 'string' || title.trim() === '')) {
-    return res.status(400).json({
-      error: 'Validation Error',
-      message: 'Task "title" cannot be empty.'
-    });
-  }
-
-  const existingTask = tasks[taskIndex];
-  const updatedTask = {
-    ...existingTask,
-    title: title !== undefined ? title.trim() : existingTask.title,
-    description: description !== undefined ? description.trim() : existingTask.description,
-    completed: completed !== undefined ? Boolean(completed) : existingTask.completed,
-    updatedAt: new Date().toISOString()
-  };
-
-  tasks[taskIndex] = updatedTask;
-
-  res.status(200).json({
-    status: 'success',
-    message: 'Task updated successfully',
-    data: updatedTask
-  });
-});
-
-// DELETE /tasks/:id - Delete a task by ID (uses validateTaskId middleware)
-app.delete('/tasks/:id', validateTaskId, (req, res) => {
-  const taskIndex = tasks.findIndex(t => t.id === req.taskId);
-
-  if (taskIndex === -1) {
-    return res.status(404).json({
-      error: 'Task Not Found',
-      message: `Task with ID ${req.taskId} does not exist.`
-    });
-  }
-
-  const deletedTask = tasks.splice(taskIndex, 1)[0];
-
-  res.status(200).json({
-    status: 'success',
-    message: `Task with ID ${req.taskId} deleted successfully`,
-    data: deletedTask
-  });
-});
+// Task endpoints: /api/tasks and /tasks
+app.use('/api/tasks', taskRoutes);
+app.use('/tasks', taskRoutes);
 
 // ==========================================
-// 6. Custom 404 Handler for Undefined Routes (Supplementary Task 3)
+// 4. 404 & Centralized Error Middleware
 // ==========================================
-app.use((req, res) => {
-  res.status(404).json({
-    error: 'Route Not Found',
-    message: `Cannot ${req.method} ${req.originalUrl}`,
-    path: req.originalUrl
-  });
-});
-
-// ==========================================
-// 7. Global Error Handling Middleware (Final Middleware)
-// ==========================================
-app.use((err, req, res, next) => {
-  console.error('[SERVER ERROR STACK TRACE]:\n', err.stack || err);
-
-  const statusCode = err.status || err.statusCode || 500;
-  
-  res.status(statusCode).json({
-    error: statusCode === 500 ? 'Internal Server Error' : 'Application Error',
-    message: err.message || 'An unexpected error occurred on the server',
-    timestamp: new Date().toISOString()
-  });
-});
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 // Start Express Server
 if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`====================================================`);
     console.log(`🚀 Task Manager API Server running on port ${PORT}`);
+    console.log(`🔒 Authentication: JWT & bcryptjs enabled`);
     console.log(`📡 Endpoints available:`);
-    console.log(`   - GET    /`);
-    console.log(`   - GET    /tasks`);
-    console.log(`   - GET    /tasks/:id`);
-    console.log(`   - POST   /tasks`);
-    console.log(`   - PUT    /tasks/:id`);
-    console.log(`   - DELETE /tasks/:id`);
-    console.log(`   - GET    /tasks/trigger-error (Test Error Handler)`);
+    console.log(`   - POST   /api/auth/register`);
+    console.log(`   - POST   /api/auth/login`);
+    console.log(`   - GET    /api/auth/me (Bearer Token)`);
+    console.log(`   - GET    /api/tasks (Bearer Token)`);
+    console.log(`   - GET    /api/tasks/:id (Bearer Token)`);
+    console.log(`   - POST   /api/tasks (Bearer Token)`);
+    console.log(`   - PUT    /api/tasks/:id (Bearer Token)`);
+    console.log(`   - DELETE /api/tasks/:id (Bearer Token)`);
     console.log(`====================================================`);
   });
 }
